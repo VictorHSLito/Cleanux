@@ -14,7 +14,7 @@ var rootCmd = &cobra.Command{
 }
 
 func init() {
-	rootCmd.AddCommand(find.FindCommand)
+	rootCmd.AddCommand(find.NewCommand())
 }
 
 func Execute() {
