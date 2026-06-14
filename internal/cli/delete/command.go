@@ -1,94 +1,127 @@
 package delete
 
 import (
-	"bytes"
+	"bufio"
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
 
 func NewCommand() *cobra.Command {
-	deleteCmd := &cobra.Command{
+	return &cobra.Command{
 		Use:   "del",
 		Short: "Search for directories that have program name and delete it",
 		Args:  cobra.MaximumNArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
-			programName := args[0]
-
-			fmt.Printf("Program Name: %s\n", programName)
-			executeDeletion(programName)
+			executeDeletion(args[0])
 		},
 	}
-
-	return deleteCmd
 }
 
-// TODO: Refactor this function
-// TODO: Add better handler input, right now it's not validing nothing
 func executeDeletion(programName string) {
-	homeDir, _ := os.UserHomeDir()
+	reader := bufio.NewReader(os.Stdin)
 
-	dirs := []string{homeDir, "/usr/local/bin", "/opt", "/etc", filepath.Join(homeDir, ".config"), filepath.Join(homeDir, ".local")}
+	for _, dir := range searchDirectories() {
+		found, path := isProgramInCommonFolders(programName, dir)
+		if !found {
+			continue
+		}
 
-	for _, dir := range dirs {
-		ok, path := isProgramInCommonFolders(programName, dir)
-		if ok {
-			fmt.Print("Proceed deletion? ")
+		if !confirm(reader, "Proceed deletion? ") {
+			continue
+		}
 
-			var input string
+		err := os.RemoveAll(path)
 
-			_, err := fmt.Scan(&input)
-			if err != nil {
-				log.Fatal(err)
-			}
+		if err == nil {
+			fmt.Printf("Directory %s deleted...\n", path)
+			continue
+		}
 
-			if input == "y" {
-				cmd := exec.Command("rm", "-rf", path)
+		if errors.Is(err, os.ErrPermission) {
+			fmt.Print("Permission denied, proceed with sudo? ")
 
-				err := cmd.Run()
-				if err != nil {
-					log.Fatal(err)
+			if handleUserInput(reader) == "y" {
+				if err := proceedWithSudo(path); err != nil {
+					fmt.Printf("sudo deletion failed: %v\n", err)
 				}
-
-				fmt.Printf("Directory %s deleted...\n", path)
 			}
 		}
 	}
 }
 
+func extractHomeDirectory() string {
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		log.Fatalf("error while trying to read user home directory: %v", err)
+	}
+
+	return homeDir
+}
+
+func handleUserInput(reader *bufio.Reader) string {
+	for {
+		input, err := reader.ReadString('\n')
+		if err != nil {
+			log.Fatalf("error trying to read input: %v", err)
+		}
+
+		input = strings.TrimSpace(strings.ToLower(input))
+
+		switch input {
+		case "yes":
+			return "y"
+		case "no":
+			return "n"
+		case "y", "n":
+			return input
+		default:
+			fmt.Println("Invalid input, please try again. Accepted: [y/n, yes/no]")
+		}
+	}
+}
+
+func proceedWithSudo(path string) error {
+	cmd := exec.Command("sudo", "rm", "-rf", path)
+
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+
+	return cmd.Run()
+}
+
 func isProgramInCommonFolders(programName, dir string) (bool, string) {
 	targetPath := filepath.Join(dir, programName)
 
-	if _, err := os.Stat(targetPath); !os.IsNotExist(err) {
+	if _, err := os.Stat(targetPath); err == nil {
 		fmt.Printf("Found %s in %s\n", programName, targetPath)
-		fmt.Println("Verifying if your user have permission to deletion...")
-		isUserHavePermission(targetPath)
 		return true, targetPath
 	}
 
 	return false, ""
 }
 
-func isUserHavePermission(path string) bool {
-	cmd := exec.Command("ls", "-l", path)
+func searchDirectories() []string {
+	homeDir := extractHomeDirectory()
 
-	var stdout bytes.Buffer
-
-	cmd.Stdout = &stdout
-
-	err := cmd.Run()
-	if err != nil {
-		log.Fatal(err)
+	return []string{
+		homeDir,
+		"/usr/local/bin",
+		"/opt",
+		"/etc",
+		filepath.Join(homeDir, ".config"),
+		filepath.Join(homeDir, ".local"),
 	}
+}
 
-	permissions, _ := stdout.Peek(12)
-
-	userPermissions := permissions[9:]
-
-	return slices.Contains(userPermissions, 'w')
+func confirm(reader *bufio.Reader, message string) bool {
+	fmt.Print(message)
+	return handleUserInput(reader) == "y"
 }
