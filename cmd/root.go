@@ -3,6 +3,8 @@ package cmd
 import (
 	"fmt"
 	"os"
+
+	"github.com/VictorHSLito/cleanux/internal/cli/delete"
 	"github.com/VictorHSLito/cleanux/internal/cli/find"
 	"github.com/spf13/cobra"
 )
@@ -15,6 +17,7 @@ var rootCmd = &cobra.Command{
 
 func init() {
 	rootCmd.AddCommand(find.NewCommand())
+	rootCmd.AddCommand(delete.NewCommand())
 }
 
 func Execute() {
